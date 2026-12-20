@@ -92,6 +92,7 @@ export class Reader {
       this.spine = s; this.ver++;
       this.applyCss();
       this.paintHighlights();
+      this.paintChanges();
       await Promise.all([...d.images].map(i => i.decode?.().catch(() => {})));
       if (d.fonts) await d.fonts.ready;
     }
@@ -152,6 +153,7 @@ img,svg,video{max-width:100%!important;max-height:${g.H - 8}px!important;height:
 a{color:inherit;text-decoration-color:rgba(127,127,127,.5)}
 mark.hl{color:inherit!important;padding:0;border-radius:2px}
 ${Object.entries(HL).map(([k, v]) => `mark.hl-${k}{background:${v}}`).join('')}
+.cambiato{box-shadow:inset 3px 0 0 rgba(214,120,20,.7);padding-left:9px!important}
 mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;text-underline-offset:3px}
 ::highlight(voce){background-color:rgba(70,140,255,.24)}
 ::selection{background:rgba(70,140,255,.35)}`;
@@ -327,6 +329,19 @@ mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;
     return r;
   }
   textOf(a, b) { return this.rangeOf(a, b)?.toString() || ''; }
+
+  // ---------- passi cambiati rispetto alla versione precedente ----------
+  setChanges(list) { this.changes = list || []; if (this.spine >= 0) { const c = this.anchor ?? this.firstOffset(this.page); this.paintChanges(); this.measure(); this.goPage(this.pageForOffset(c), false, true); } }
+  paintChanges() {
+    this.ver++;
+    for (const el of [...this.doc.querySelectorAll('.cambiato')]) el.classList.remove('cambiato');
+    if (!this.nodes.length) return;
+    for (const c of (this.changes || []).filter(c => c.s === this.spine)) {
+      const n = this.nodes[this.nodeIndexAt(c.a)];
+      const el = n?.node.parentNode?.closest?.('p,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,figcaption,pre,td,th');
+      el?.classList.add('cambiato');
+    }
+  }
 
   // ---------- evidenziazioni ----------
   setHighlights(list) { this.highlights = list; if (this.spine >= 0) { const c = this.anchor ?? this.firstOffset(this.page); this.paintHighlights(); this.measure(); this.goPage(this.pageForOffset(c), false, true); } }

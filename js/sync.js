@@ -139,7 +139,7 @@ function shared(m) {
   return {
     id: m.id, title: m.title || '', author: m.author || '', size: m.size || 0,
     added: m.added || 0, deleted: m.deleted || 0, lastOpen: m.lastOpen || 0,
-    pos: m.pos || null, notes: m.notes || [], bookmarks: m.bookmarks || []
+    pos: m.pos || null, notes: m.notes || [], bookmarks: m.bookmarks || [], changes: m.changes || null
   };
 }
 function mergeList(a = [], b = []) {
@@ -154,6 +154,7 @@ function mergeBook(id, l, r) {
     id, title: a.title || b.title || '', author: a.author || b.author || '', size: a.size || b.size || 0,
     added: Math.max(a.added || 0, b.added || 0), deleted: Math.max(a.deleted || 0, b.deleted || 0),
     lastOpen: Math.max(a.lastOpen || 0, b.lastOpen || 0),
-    pos: newer(a.pos, b.pos), notes: mergeList(a.notes, b.notes), bookmarks: mergeList(a.bookmarks, b.bookmarks)
+    pos: newer(a.pos, b.pos), notes: mergeList(a.notes, b.notes), bookmarks: mergeList(a.bookmarks, b.bookmarks),
+    changes: newer(a.changes, b.changes)
   };
 }

@@ -25,20 +25,20 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 0 1 7.7 5.8l1.8-1.1.9 1.6-4 2.4-2.4-4 1.6-.9 1 1.6A6 6 0 0 0 6.3 9.6L4.5 8.8A8 8 0 0 1 12 4Zm-7.4 8.2 2.4 4-1.6.9-1-1.6a6 6 0 0 0 11.3.9l1.8.8A8 8 0 0 1 4.3 15.2l-1.8 1.1-.9-1.6 4-2.4Z"/></svg>
         <span id="syncLabel">Sincronizza</span>
       </button>
-      <label class="chip primary" title="Aggiungi libri EPUB">
+      <label class="chip primary" title="Aggiungi libri EPUB o manoscritti Word (.docx)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
         <span>Aggiungi</span>
-        <input id="fileInput" type="file" accept=".epub,application/epub+zip" multiple hidden>
+        <input id="fileInput" type="file" accept=".epub,application/epub+zip,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
       </label>
     </div>
   </header>
   <div id="grid" class="grid"></div>
   <div id="empty" class="empty" hidden>
     <p class="big">La biblioteca è vuota.</p>
-    <p>Tocca <b>Aggiungi</b> e scegli uno o più file EPUB dal telefono o dal PC.</p>
+    <p>Tocca <b>Aggiungi</b> e scegli uno o più file EPUB, o un manoscritto Word (.docx), dal telefono o dal PC.</p>
     <p>Sul PC puoi anche trascinare i file in questa finestra.</p>
   </div>
-  <div id="dropzone" class="dropzone" hidden>Rilascia qui i file EPUB</div>
+  <div id="dropzone" class="dropzone" hidden>Rilascia qui i file EPUB o .docx</div>
 </section>
 
 <!-- LETTORE -->

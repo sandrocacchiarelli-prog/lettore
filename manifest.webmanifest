@@ -16,6 +16,6 @@
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "file_handlers": [
-    { "action": "./", "accept": { "application/epub+zip": [".epub"] } }
+    { "action": "./", "accept": { "application/epub+zip": [".epub"], "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"] } }
   ]
 }

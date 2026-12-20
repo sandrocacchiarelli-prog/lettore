@@ -119,6 +119,9 @@ svg { width: 24px; height: 24px; fill: currentColor; }
 .item .where { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
 .item .quote { font-family: var(--serif); margin: 4px 0; padding-left: 10px; border-left: 4px solid #ffe066; }
 .item .quote.v { border-color: #9be39b; } .item .quote.a { border-color: #9cd3ff; } .item .quote.r { border-color: #ffadc8; }
+.item .quote.cam { border-color: #d6781480; }
+.lost-head { font-size: 15px; margin: 18px 0 2px; }
+.item.lost { cursor: default; opacity: .8; }
 .item .nota { font-size: 14px; white-space: pre-wrap; }
 .item .acts { display: flex; gap: 14px; margin-top: 4px; font-size: 13px; }
 .item .acts button { color: var(--accent); padding: 2px 0; }
@@ -158,3 +161,4 @@ svg { width: 24px; height: 24px; fill: currentColor; }
 
 .toast { position: fixed; left: 50%; bottom: calc(24px + var(--safe-bottom)); transform: translateX(-50%); z-index: 70; background: #2b2b2b; color: #fff; padding: 10px 14px; border-radius: 12px; box-shadow: var(--shadow); display: flex; align-items: center; gap: 14px; max-width: calc(100% - 32px); font-size: 14px; }
 .toast button { color: #8fd3d7; font-weight: 600; white-space: nowrap; }
+.sheet-body p.muted a { color: var(--accent); }

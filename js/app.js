@@ -4,6 +4,9 @@ import { Reader } from './reader.js';
 import { Curl } from './curl.js';
 import { Narratore, voceDisponibile, quandoVoci, vociItaliane } from './voce.js';
 import { sync, AuthNeeded } from './sync.js';
+import { unzip } from './zip.js';
+import { docxToEpub, readDocx, docxWithComments, ORIGINALE } from './docx.js';
+import { haystack, anchorOf, locate, blocksOf, diffBlocks } from './anchor.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -11,7 +14,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------- impostazioni ----------
-const DEFAULTS = { fontSize: 20, font: 'serif', lineHeight: 1.55, margin: 'm', justify: true, theme: 'seppia', columns: 'auto', turn: 'piega', wake: true, ttsRate: 1, ttsVoice: '' };
+const DEFAULTS = { fontSize: 20, font: 'serif', lineHeight: 1.55, margin: 'm', justify: true, theme: 'seppia', columns: 'auto', turn: 'piega', wake: true, ttsRate: 1, ttsVoice: '', showChanges: true };
 const settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('lettore.settings') || '{}'));
 if (settings.anim === false) settings.turn = 'no';
 delete settings.anim;
@@ -33,9 +36,9 @@ function toast(text, action, fn, ms = 3500) {
   $('#toast').hidden = false;
   clearTimeout(toastT); toastT = setTimeout(() => { $('#toast').hidden = true; }, action ? Math.max(ms, 7000) : ms);
 }
-function confirmBox(text, yes = 'Conferma') {
+function confirmBox(text, yes = 'Conferma', no = 'Annulla') {
   return new Promise(res => {
-    $('#confirmText').textContent = text; $('#confirmYes').textContent = yes;
+    $('#confirmText').textContent = text; $('#confirmYes').textContent = yes; $('#confirmNo').textContent = no;
     $('#confirmDlg').hidden = false;
     $('#confirmYes').onclick = () => { $('#confirmDlg').hidden = true; res(true); };
     $('#confirmNo').onclick = () => { $('#confirmDlg').hidden = true; res(false); };
@@ -89,32 +92,96 @@ async function bookMenu(id) {
   });
 }
 
+const sameTitle = (a, b) => String(a || '').toLowerCase().replace(/\s+/g, ' ').trim() === String(b || '').toLowerCase().replace(/\s+/g, ' ').trim();
+
 async function importFiles(fileList) {
-  let ok = 0;
+  let ok = 0, versions = 0;
   for (const f of fileList) {
     try {
-      const buf = await f.arrayBuffer();
+      let buf = await f.arrayBuffer();
+      let id;
+      if (/\.docx$/i.test(f.name)) {
+        toast(`Converto «${f.name}»…`);
+        id = await bookId(buf); // lo stesso manoscritto dà sempre lo stesso libro
+        buf = (await docxToEpub(buf, f.name)).bytes.buffer;
+      } else id = await bookId(buf);
       const book = await openEpub(buf);
-      const id = await bookId(buf);
       const old = await db.get('meta', id);
-      if (alive(old) && await db.get('files', id)) { toast(`«${book.title}» è già nella biblioteca.`); book.close(); continue; }
+      if (alive(old) && await db.get('files', id)) { toast(`«${book.title}» è già nella biblioteca, uguale.`); book.close(); continue; }
+      const prev = (await db.all('meta')).filter(m => alive(m) && m.id !== id && sameTitle(m.title, book.title)).sort((a, b) => (b.added || 0) - (a.added || 0))[0];
+      if (prev && await db.get('files', prev.id) && await confirmBox(`«${prev.title}» è già nella biblioteca. Questa è una nuova versione dello stesso libro? Le note, i segnalibri e il punto di lettura passano sulla nuova, e i passi cambiati restano segnati.`, 'Nuova versione', 'Libro a parte')) {
+        toast('Porto le note sulla nuova versione…', null, null, 20000);
+        const r = await newVersion(prev, book, id, buf);
+        book.close();
+        toast(r.lost ? `Nuova versione caricata. ${r.lost} ${r.lost === 1 ? 'nota non ritrovata' : 'note non ritrovate'}: sono in fondo alle note.` : `Nuova versione caricata. ${r.changed} paragrafi nuovi o ritoccati.`, null, null, 6000);
+        ok++; versions++; continue;
+      }
       const lengths = await book.lengths();
       book.close();
       await db.put('files', { id, data: buf });
       await db.put('meta', { ...(old || {}), id, title: book.title, author: book.author, size: buf.byteLength, added: Date.now(), deleted: old?.deleted || 0, lastOpen: old?.lastOpen || 0, pos: old?.pos || null, notes: old?.notes || [], bookmarks: old?.bookmarks || [], lengths });
       ok++;
-    } catch (e) { toast(`${f.name}: ${e.message}`); }
+    } catch (e) { console.error(e); toast(`${f.name}: ${e.message}`); }
   }
-  if (ok) { toast(ok === 1 ? 'Libro aggiunto.' : `${ok} libri aggiunti.`); navigator.storage?.persist?.(); }
+  if (ok) { if (!versions) toast(ok === 1 ? 'Libro aggiunto.' : `${ok} libri aggiunti.`); navigator.storage?.persist?.(); }
   renderLibrary(); if (ok) autoSync();
 }
+
+// ---------- versioni ----------
+async function chaptersOf(book) {
+  const units = [], blocks = [];
+  for (let s = 0; s < book.spine.length; s++) {
+    const body = (await book.chapter(s)).body;
+    units.push(body.textContent); blocks.push(blocksOf(body));
+  }
+  return { units, blocks };
+}
+// La nuova versione prende il posto della vecchia: note, segnalibri e posizione
+// vengono cercati nel testo nuovo; i paragrafi nuovi o ritoccati restano segnati.
+async function newVersion(prev, book, id, buf) {
+  const oldBook = await openEpub((await db.get('files', prev.id)).data);
+  const A = await chaptersOf(oldBook), B = await chaptersOf(book);
+  oldBook.close();
+  const H = haystack(B.units), now = Date.now();
+  const move = (s, a, b) => {
+    if (s == null || s < 0 || !A.units[s]) return null;
+    const loc = locate(H, anchorOf(A.units, s, a, b));
+    if (!loc) return null;
+    return { s: loc.u1, a: loc.o1, b: loc.u2 === loc.u1 ? loc.o2 : B.units[loc.u1].length };
+  };
+  let lost = 0;
+  const notes = (prev.notes || []).filter(n => !n.del).map(n => {
+    if (n.lost) return { ...n, up: now };
+    const m = move(n.s, n.a, n.b);
+    if (!m) { lost++; return { ...n, lost: true, s: -1, up: now }; }
+    return { ...n, ...m, up: now };
+  });
+  const bookmarks = (prev.bookmarks || []).filter(b => !b.del).map(b => {
+    const m = move(b.s, b.c, Math.min(b.c + 60, A.units[b.s]?.length || 0));
+    return m ? { ...b, s: m.s, c: m.a, up: now } : null;
+  }).filter(Boolean);
+  let pos = null;
+  if (prev.pos) {
+    const m = move(prev.pos.s, prev.pos.c, Math.min(prev.pos.c + 60, A.units[prev.pos.s]?.length || 0));
+    if (m) pos = { ...prev.pos, s: m.s, c: m.a, at: now, dev: sync.device() };
+  }
+  const d = diffBlocks(A.blocks, B.blocks);
+  const changes = { at: now, from: prev.added || 0, list: d.list, removed: d.removed };
+  const lengths = B.units.map(u => u.length);
+  await db.put('files', { id, data: buf });
+  await db.put('meta', { id, title: book.title, author: book.author, size: buf.byteLength, added: now, deleted: 0, lastOpen: prev.lastOpen || 0, pos, notes, bookmarks, lengths, changes });
+  prev.deleted = now;
+  await db.put('meta', prev); await db.del('files', prev.id);
+  return { lost, changed: d.list.length };
+}
+
 $('#fileInput').onchange = e => { importFiles([...e.target.files]); e.target.value = ''; };
 // trascinamento dei file sul PC
 let dragN = 0;
 addEventListener('dragenter', e => { if (e.dataTransfer?.types?.includes('Files') && !$('#library').hidden) { dragN++; $('#dropzone').hidden = false; } });
 addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; $('#dropzone').hidden = true; } });
 addEventListener('dragover', e => e.preventDefault());
-addEventListener('drop', e => { e.preventDefault(); dragN = 0; $('#dropzone').hidden = true; const fs = [...(e.dataTransfer?.files || [])].filter(f => /\.epub$/i.test(f.name)); if (fs.length) importFiles(fs); });
+addEventListener('drop', e => { e.preventDefault(); dragN = 0; $('#dropzone').hidden = true; const fs = [...(e.dataTransfer?.files || [])].filter(f => /\.(epub|docx)$/i.test(f.name)); if (fs.length) importFiles(fs); });
 // apertura dei file .epub dal sistema (app installata sul PC)
 if ('launchQueue' in window) launchQueue.setConsumer(async p => { if (p.files?.length) importFiles(await Promise.all(p.files.map(h => h.getFile()))); });
 
@@ -186,11 +253,13 @@ async function openBook(id) {
   meta.lastOpen = Date.now();
   await db.put('meta', meta);
   R.meta = meta; R.book = book; R.lastLocalAt = meta.pos?.at || 0;
+  try { R.hasDocx = (await unzip(file.data)).has(ORIGINALE); } catch { R.hasDocx = false; }
   $('#bookTitle').textContent = meta.title;
   $('#library').hidden = true; $('#reader').hidden = false;
   history.pushState({ reading: id }, '');
   setUi(false);
-  await reader.open(book, meta.pos, meta.notes || []);
+  reader.changes = settings.showChanges ? meta.changes?.list || [] : [];
+  await reader.open(book, meta.pos, (meta.notes || []).filter(n => !n.lost));
   if (meta.pos?.dev && meta.pos.dev !== sync.device()) toast(`Ripreso dal punto letto su ${meta.pos.dev}.`);
   keepAwake(true);
   syncP?.then(() => checkRemotePos());
@@ -327,7 +396,7 @@ function showSelForMark(id, rect) {
   placePop(rect);
 }
 function hideSel() { $('#selpop').hidden = true; R.sel = null; R.editing = null; }
-function refreshMarks() { reader.setHighlights(R.meta.notes || []); saveMeta(); autoSync(); }
+function refreshMarks() { reader.setHighlights((R.meta.notes || []).filter(n => !n.lost)); saveMeta(); autoSync(); }
 
 function addHighlight(color, note = '') {
   const s = R.sel; if (!s) return null;
@@ -386,28 +455,47 @@ $('#tocBtn').onclick = () => openSheet('Indice', body => {
 });
 
 let notesTab = 'note';
+const COLORI = { g: 'giallo', v: 'verde', a: 'azzurro', r: 'rosa' };
 function showNotes() {
   openSheet('Note e segnalibri', body => {
-    const notes = (R.meta.notes || []).filter(n => !n.del).sort((x, y) => x.s - y.s || x.a - y.a);
+    const live = (R.meta.notes || []).filter(n => !n.del);
+    const notes = live.filter(n => !n.lost).sort((x, y) => x.s - y.s || x.a - y.a);
+    const lost = live.filter(n => n.lost);
     const marks = (R.meta.bookmarks || []).filter(n => !n.del).sort((x, y) => x.s - y.s || x.c - y.c);
-    const list = notesTab === 'note' ? notes : marks;
-    body.innerHTML = `<div class="tabs"><button data-t="note" class="${notesTab === 'note' ? 'on' : ''}">Evidenziazioni (${notes.length})</button><button data-t="seg" class="${notesTab === 'seg' ? 'on' : ''}">Segnalibri (${marks.length})</button></div>
-      ${notesTab === 'note' && notes.length ? `<div class="row-actions"><button class="btn" id="expTxt">Esporta in un file di testo</button>${navigator.share ? '<button class="btn" id="expShare">Condividi</button>' : ''}</div>` : ''}
-      <div class="list">${list.length ? list.map(n => `<div class="item" data-id="${n.id}">
-        <div class="where"><span>${esc(chapterLabel(n.s))}</span><span>${new Date(n.at).toLocaleDateString('it-IT')}</span></div>
-        ${notesTab === 'note' ? `<div class="quote ${n.color || 'g'}">${esc(n.text)}</div>${n.note ? `<div class="nota">${esc(n.note)}</div>` : ''}
+    const ch = R.meta.changes;
+    const nch = ch?.list?.length || 0;
+    if (notesTab === 'cam' && !nch) notesTab = 'note';
+    const list = notesTab === 'note' ? notes : notesTab === 'seg' ? marks : ch.list.map((c, i) => ({ ...c, id: 'c' + i }));
+    const tab = (t, l) => `<button data-t="${t}" class="${notesTab === t ? 'on' : ''}">${l}</button>`;
+    const item = n => notesTab === 'note'
+      ? `<div class="quote ${n.color || 'g'}">${esc(n.text)}</div>${n.note ? `<div class="nota">${esc(n.note)}</div>` : ''}
         <div class="acts"><button data-a="nota">${n.note ? 'Modifica nota' : 'Aggiungi nota'}</button><button data-a="del">Elimina</button></div>`
-        : `<div class="quote">${esc(n.text || '…')}</div><div class="acts"><button data-a="del">Elimina</button></div>`}
-      </div>`).join('') : `<p class="muted">${notesTab === 'note' ? 'Nessuna evidenziazione. Tieni premuto su una parola, allarga la selezione e scegli un colore o «Nota».' : 'Nessun segnalibro. Tocca il nastrino in alto per segnare la pagina.'}</p>`}</div>`;
+      : notesTab === 'seg' ? `<div class="quote">${esc(n.text || '…')}</div><div class="acts"><button data-a="del">Elimina</button></div>`
+      : `<div class="quote cam">${esc(n.t)}${n.t.length >= 140 ? '…' : ''}</div>`;
+    const empty = { note: 'Nessuna evidenziazione. Tieni premuto su una parola, allarga la selezione e scegli un colore o «Nota».', seg: 'Nessun segnalibro. Tocca il nastrino in alto per segnare la pagina.', cam: '' }[notesTab];
+    body.innerHTML = `<div class="tabs">${tab('note', `Note (${notes.length})`)}${tab('seg', `Segnalibri (${marks.length})`)}${nch ? tab('cam', `Cambiati (${nch})`) : ''}</div>
+      ${notesTab === 'note' && notes.length ? `<div class="row-actions"><button class="btn primary" id="expDocx">Riporta nel manoscritto (.docx)</button><button class="btn" id="expTxt">File di testo</button>${navigator.share ? '<button class="btn" id="expShare">Condividi</button>' : ''}</div>
+        <p class="muted">Il manoscritto Word torna con le tue note come commenti, al punto giusto.${R.hasDocx ? ' Uso il .docx da cui hai caricato il libro; <a href="#" id="expPick">scegline un altro</a> se nel frattempo l\'hai corretto.' : ' Ti chiederò di scegliere il file .docx.'}</p>` : ''}
+      ${notesTab === 'cam' ? `<p class="muted">Rispetto alla versione caricata ${ago(ch.from) || 'prima'}: ${nch} ${nch === 1 ? 'paragrafo nuovo o ritoccato' : 'paragrafi nuovi o ritoccati'}${ch.removed ? `, ${ch.removed} ${ch.removed === 1 ? 'tolto' : 'tolti'}` : ''}. Nel testo sono segnati da una riga a sinistra.</p>
+        <div class="row-actions"><button class="btn" id="camOff">Ho visto tutto, togli i segni</button></div>` : ''}
+      <div class="list">${list.length ? list.map(n => `<div class="item" data-id="${n.id}">
+        <div class="where"><span>${esc(chapterLabel(n.s))}</span><span>${n.at ? new Date(n.at).toLocaleDateString('it-IT') : ''}</span></div>${item(n)}</div>`).join('') : `<p class="muted">${empty}</p>`}</div>
+      ${notesTab === 'note' && lost.length ? `<h3 class="lost-head">Non ritrovate nella nuova versione (${lost.length})</h3>
+        <p class="muted">Il passo è stato riscritto o tolto. Le note restano qui finché non le elimini.</p>
+        <div class="list">${lost.map(n => `<div class="item lost" data-id="${n.id}"><div class="quote ${n.color || 'g'}">${esc(n.text)}</div>${n.note ? `<div class="nota">${esc(n.note)}</div>` : ''}<div class="acts"><button data-a="del">Elimina</button></div></div>`).join('')}</div>` : ''}`;
     body.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { notesTab = b.dataset.t; showNotes(); });
     body.querySelector('#expTxt')?.addEventListener('click', () => exportNotes(false));
     body.querySelector('#expShare')?.addEventListener('click', () => exportNotes(true));
+    body.querySelector('#expDocx')?.addEventListener('click', () => exportDocx(false));
+    body.querySelector('#expPick')?.addEventListener('click', e => { e.preventDefault(); exportDocx(true); });
+    body.querySelector('#camOff')?.addEventListener('click', () => { R.meta.changes = { ...ch, at: Date.now(), list: [], removed: 0 }; reader.setChanges([]); saveMeta(); autoSync(); notesTab = 'note'; showNotes(); });
     body.querySelectorAll('.item').forEach(el => {
-      const item = list.find(n => n.id === el.dataset.id);
+      const item = (el.classList.contains('lost') ? lost : list).find(n => n.id === el.dataset.id);
       el.onclick = e => {
         const a = e.target.closest('button')?.dataset.a;
         if (a === 'del') { item.del = true; item.up = Date.now(); refreshMarks(); onPage(R.posInfo); showNotes(); return; }
         if (a === 'nota') { editNote(item); return; }
+        if (item.lost) return;
         closeSheet(); setUi(false); reader.goTo(item.s, { c: item.a ?? item.c });
       };
     });
@@ -415,8 +503,60 @@ function showNotes() {
 }
 $('#notesBtn').onclick = showNotes;
 
+function saveFile(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function pickFile(accept) {
+  return new Promise(res => {
+    const i = document.createElement('input');
+    i.type = 'file'; i.accept = accept;
+    i.onchange = () => res(i.files[0] || null);
+    i.addEventListener('cancel', () => res(null));
+    i.click();
+  });
+}
+async function originalDocx(id) {
+  const f = await db.get('files', id);
+  if (!f) return null;
+  const z = await unzip(f.data);
+  return z.has(ORIGINALE) ? (await z.bytes(ORIGINALE)).buffer : null;
+}
+
+// Le evidenziazioni e le note tornano nel manoscritto Word come commenti.
+async function exportDocx(pick) {
+  const meta = R.meta, book = R.book;
+  let docx = pick ? null : await originalDocx(meta.id), name = meta.title;
+  if (!docx) {
+    const f = await pickFile('.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    if (!f) return;
+    docx = await f.arrayBuffer(); name = f.name.replace(/\.docx$/i, '');
+  }
+  toast('Preparo il manoscritto con le note…', null, null, 20000);
+  try {
+    const { paras } = await readDocx(docx);
+    const H = haystack(paras.map(p => p.text));
+    const units = [];
+    for (let s = 0; s < book.spine.length; s++) units.push((await book.chapter(s)).body.textContent);
+    const notes = (meta.notes || []).filter(n => !n.del && !n.lost);
+    const items = [];
+    let missing = 0;
+    for (const n of notes) {
+      const loc = locate(H, anchorOf(units, n.s, n.a, n.b));
+      if (!loc) { missing++; continue; }
+      items.push({ p1: loc.u1, o1: loc.o1, p2: loc.u2, o2: loc.o2, text: n.note || `Evidenziato in ${COLORI[n.color || 'g']}.`, date: n.up || n.at });
+    }
+    if (!items.length) { toast('Non ho ritrovato nessun passo nel manoscritto: è proprio il file di questo libro?', null, null, 6000); return; }
+    const { bytes, placed } = await docxWithComments(docx, items);
+    saveFile(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${name} - note di lettura.docx`);
+    toast(`Manoscritto pronto con ${placed} ${placed === 1 ? 'commento' : 'commenti'}.${missing ? ` ${missing} non ritrovati: il testo è cambiato.` : ''} È nella cartella dei download.`, null, null, 7000);
+  } catch (e) { console.error(e); toast('Non sono riuscito a preparare il manoscritto: ' + e.message, null, null, 7000); }
+}
+
 function exportNotes(share) {
-  const notes = (R.meta.notes || []).filter(n => !n.del).sort((x, y) => x.s - y.s || x.a - y.a);
+  const notes = (R.meta.notes || []).filter(n => !n.del && !n.lost).sort((x, y) => x.s - y.s || x.a - y.a);
   let out = `${R.meta.title}\n${R.meta.author}\nEvidenziazioni e note, ${new Date().toLocaleDateString('it-IT')}\n\n`;
   let last = '';
   for (const n of notes) {
@@ -427,10 +567,7 @@ function exportNotes(share) {
     out += '\n';
   }
   if (share && navigator.share) { navigator.share({ title: `Note: ${R.meta.title}`, text: out }).catch(() => {}); return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([out], { type: 'text/plain;charset=utf-8' }));
-  a.download = `${R.meta.title} - note.txt`;
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  saveFile(new Blob([out], { type: 'text/plain;charset=utf-8' }), `${R.meta.title} - note.txt`);
 }
 
 $('#searchBtn').onclick = () => openSheet('Cerca nel libro', body => {
@@ -470,6 +607,7 @@ function showLook() {
       <div class="set-group">
         <label class="switch">Testo giustificato <input type="checkbox" data-b="justify" ${settings.justify ? 'checked' : ''}></label>
         <label class="switch">Schermo sempre acceso mentre leggi <input type="checkbox" data-b="wake" ${settings.wake ? 'checked' : ''}></label>
+        <label class="switch">Segna i passi cambiati nell'ultima versione <input type="checkbox" data-b="showChanges" ${settings.showChanges ? 'checked' : ''}></label>
       </div>`;
     body.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { settings.fontSize = Math.max(12, Math.min(40, settings.fontSize + Number(b.dataset.fs))); changed(); });
     body.querySelectorAll('[data-k] button').forEach(b => b.onclick = () => {
@@ -481,7 +619,7 @@ function showLook() {
     const vs = body.querySelector('#voiceSel');
     if (vs) vs.onchange = () => { settings.ttsVoice = vs.value; saveSettings(); if (narr.state === 'legge') narr.parla(); };
   });
-  function changed() { saveSettings(); applyTheme(); reader.relayout(); keepAwake(!!R.book); const top = $('#sheetBody').scrollTop; showLook(); $('#sheetBody').scrollTop = top; }
+  function changed() { saveSettings(); applyTheme(); reader.relayout(); if (R.meta) reader.setChanges(settings.showChanges ? R.meta.changes?.list || [] : []); keepAwake(!!R.book); const top = $('#sheetBody').scrollTop; showLook(); $('#sheetBody').scrollTop = top; }
 }
 
 // ---------- sincronizzazione ----------
@@ -511,8 +649,9 @@ async function checkRemotePos() {
   // note e segnalibri arrivati dall'altro dispositivo
   const sig = x => JSON.stringify((x || []).map(n => [n.id, n.up]));
   if (sig(m.notes) !== sig(R.meta.notes) || sig(m.bookmarks) !== sig(R.meta.bookmarks)) {
-    R.meta.notes = m.notes; R.meta.bookmarks = m.bookmarks; reader.setHighlights(R.meta.notes || []);
+    R.meta.notes = m.notes; R.meta.bookmarks = m.bookmarks; reader.setHighlights((R.meta.notes || []).filter(n => !n.lost));
   }
+  if ((m.changes?.at || 0) !== (R.meta.changes?.at || 0)) { R.meta.changes = m.changes; reader.setChanges(settings.showChanges ? m.changes?.list || [] : []); }
   const p = m.pos;
   if (p && p.at > (R.lastLocalAt || 0) + 1000 && p.dev !== sync.device() && (p.s !== R.posInfo?.s || p.c < R.posInfo.c || p.c >= R.posInfo.end)) {
     toast(`Su ${p.dev} sei arrivato al ${Math.round((p.pct || 0) * 100)}%.`, 'Vai lì', () => reader.goTo(p.s, { c: p.c }));
