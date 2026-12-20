@@ -376,14 +376,33 @@ mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;
   bind() {
     const d = this.doc;
     let t = null;
+    // touchmove e touchend arrivano all'elemento toccato anche quando, cambiando capitolo
+    // durante il trascinamento, quell'elemento esce dalla pagina: si ascoltano lì.
+    let target = null;
+    const listen = el => {
+      if (target === el) return;
+      unlisten();
+      target = el;
+      el.addEventListener('touchmove', move, { passive: false });
+      el.addEventListener('touchend', end);
+      el.addEventListener('touchcancel', end);
+    };
+    const unlisten = () => {
+      if (!target) return;
+      target.removeEventListener('touchmove', move, { passive: false });
+      target.removeEventListener('touchend', end);
+      target.removeEventListener('touchcancel', end);
+      target = null;
+    };
     d.addEventListener('touchstart', e => {
+      listen(e.target);
       if (e.touches.length !== 1) { t = null; return; }
       const sel = d.getSelection();
       if (sel && !sel.isCollapsed) { t = null; return; }
       const p = e.touches[0];
       t = { x: p.clientX, y: p.clientY, time: Date.now(), drag: false, dx: 0 };
     }, { passive: true });
-    d.addEventListener('touchmove', e => {
+    const move = e => {
       if (!t) return;
       const p = e.touches[0];
       const dx = p.clientX - t.x, dy = p.clientY - t.y;
@@ -416,8 +435,9 @@ mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;
       if (style !== 'scorri') return;
       const atStart = this.page === 0 && dx > 0, atEnd = this.page === this.pages - 1 && dx < 0;
       this.setX(this.page * this.stride - ((atStart || atEnd) ? dx / 3 : dx), false);
-    }, { passive: false });
-    const end = async () => {
+    };
+    const end = async e => {
+      if (!e?.touches?.length) unlisten();
       if (!t || !t.drag) { t = null; return; }
       const v = t.dx / Math.max(1, Date.now() - t.time);
       this.suppressClick = Date.now();
@@ -434,8 +454,6 @@ mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;
       else if (dx > 40 || v > 0.35) this.prev();
       else this.goPage(this.page, true);
     };
-    d.addEventListener('touchend', end);
-    d.addEventListener('touchcancel', end);
 
     d.addEventListener('click', e => {
       if (this.suppressClick && Date.now() - this.suppressClick < 450) return;
@@ -447,6 +465,13 @@ mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;
       if (m) { this.onMarkTap?.(m.dataset.id, this.toParentRect(m.getBoundingClientRect())); return; }
       const fr = this.frame.getBoundingClientRect();
       const fx = (e.clientX + fr.left) / window.innerWidth;
+      this.onTap?.(fx < 0.3 ? 'prev' : fx > 0.7 ? 'next' : 'menu');
+    });
+
+    // tocchi sui margini, fuori dalla pagina
+    this.stage.addEventListener('click', e => {
+      if (this.suppressClick && Date.now() - this.suppressClick < 450) return;
+      const fx = e.clientX / window.innerWidth;
       this.onTap?.(fx < 0.3 ? 'prev' : fx > 0.7 ? 'next' : 'menu');
     });
 
