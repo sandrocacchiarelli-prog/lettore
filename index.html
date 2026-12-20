@@ -49,10 +49,29 @@
     <div id="runHead" class="run"></div>
     <div id="runFoot" class="run"><span id="footLeft"></span><span id="footRight"></span></div>
   </div>
+  <!-- copia della pagina e pieghe, usate quando si sfoglia -->
+  <div id="ghost" class="page-layer" hidden aria-hidden="true">
+    <div class="gwrap"><iframe id="ghostFrame" tabindex="-1" title=""></iframe></div>
+    <div class="gribbon" hidden></div>
+    <div class="run ghead"></div>
+    <div class="run gfoot"></div>
+  </div>
+  <div id="curlShadow" class="curl-el" hidden></div>
+  <div id="curlFrontShade" class="curl-el" hidden></div>
+  <div id="curlFlapBox" class="curl-el" hidden><div id="curlFlap"></div></div>
+
+  <div id="ttsBar" class="ttsbar" hidden>
+    <button class="icon" id="ttsBack" aria-label="Frase precedente"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+    <button class="icon play" id="ttsPlay" aria-label="Pausa"><svg viewBox="0 0 24 24"><path id="ttsPlayPath" d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg></button>
+    <button class="icon" id="ttsFwd" aria-label="Frase successiva"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 6v12l8.5-6z"/></svg></button>
+    <button class="txt" id="ttsRate" aria-label="Velocità">1×</button>
+    <button class="icon" id="ttsClose" aria-label="Smetti di leggere"><svg viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button>
+  </div>
 
   <div id="topbar" class="bar top">
     <button class="icon" id="backBtn" aria-label="Biblioteca"><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
     <div class="bar-title" id="bookTitle"></div>
+    <button class="icon" id="ttsBtn" aria-label="Leggi ad alta voce" title="Leggi ad alta voce"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4ZM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6Z"/></svg></button>
     <button class="icon" id="searchBtn" aria-label="Cerca"><svg viewBox="0 0 24 24"><path d="M10 4a6 6 0 0 1 4.8 9.6l5 5-1.4 1.4-5-5A6 6 0 1 1 10 4Zm0 2a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/></svg></button>
     <button class="icon" id="tocBtn" aria-label="Indice"><svg viewBox="0 0 24 24"><path d="M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zm-4 5h2v2H4zm4 0h12v2H8z"/></svg></button>
     <button class="icon" id="notesBtn" aria-label="Note e segnalibri"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zm2 2v14h10V8h-3V5zm2 6h6v2H9zm0 4h6v2H9z"/></svg></button>
