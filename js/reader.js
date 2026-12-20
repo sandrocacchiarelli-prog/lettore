@@ -20,11 +20,12 @@ const caretAt = (doc, x, y) => {
 
 export class Reader {
   constructor(opts) {
-    Object.assign(this, opts); // wrap, frame, settings, onPage, onTap, onSelect, onMarkTap, onLink, onEdge
+    Object.assign(this, opts); // wrap, frame, stage, ghost, curl, settings, onPage, onTap, onSelect, onMarkTap, onLink, onEdge
     this.spine = -1; this.page = 0; this.pages = 1; this.x = 0;
-    this.highlights = []; this.nodes = []; this.loadSeq = 0;
+    this.highlights = []; this.nodes = []; this.loadSeq = 0; this.ver = 0;
     this.ro = new ResizeObserver(() => { clearTimeout(this.rt); this.rt = setTimeout(() => this.relayout(), 160); });
   }
+  get turnStyle() { return this.settings.turn || 'piega'; }
 
   async open(book, pos, highlights) {
     this.book = book; this.highlights = highlights || [];
@@ -38,18 +39,43 @@ export class Reader {
 
   initFrame() {
     if (this.doc) return Promise.resolve();
-    return new Promise(res => {
-      this.frame.onload = () => {
-        this.doc = this.frame.contentDocument; this.win = this.frame.contentWindow;
-        const d = this.doc;
+    const load = f => new Promise(res => {
+      f.onload = () => {
+        const d = f.contentDocument;
         d.documentElement.lang = 'it';
-        this.bookStyle = d.createElement('style'); this.userStyle = d.createElement('style');
-        d.head.append(this.bookStyle, this.userStyle);
-        this.bind();
-        res();
+        const bs = d.createElement('style'), us = d.createElement('style');
+        d.head.append(bs, us);
+        res({ doc: d, win: f.contentWindow, bookStyle: bs, userStyle: us });
       };
-      this.frame.srcdoc = '<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"></head><body></body></html>';
+      f.srcdoc = '<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"></head><body></body></html>';
     });
+    return Promise.all([load(this.frame), this.ghost ? load(this.ghost.frame) : null]).then(([m, g]) => {
+      this.doc = m.doc; this.win = m.win; this.bookStyle = m.bookStyle; this.userStyle = m.userStyle;
+      if (g) Object.assign(this.ghost, g, { ver: -1 });
+      this.bind();
+    });
+  }
+
+  // copia della pagina usata dalla piega: stesso capitolo, stessi stili
+  syncGhost() {
+    const g = this.ghost;
+    if (!g?.doc || g.ver === this.ver) return;
+    g.bookStyle.textContent = this.bookStyle.textContent;
+    g.userStyle.textContent = this.userStyle.textContent;
+    g.doc.body.className = this.doc.body.className;
+    g.doc.body.innerHTML = this.doc.body.innerHTML;
+    g.wrap.style.cssText = this.wrap.style.cssText;
+    g.ver = this.ver;
+  }
+  showGhost(x) {
+    const g = this.ghost;
+    this.syncGhost();
+    const b = g.doc.body;
+    b.style.transition = 'none'; b.style.transform = `translateX(${-x}px)`;
+    g.head.innerHTML = this.runHead.innerHTML;
+    g.foot.innerHTML = this.runFoot.innerHTML;
+    g.ribbon.hidden = this.ribbon.hidden;
+    g.sheet.hidden = false;
   }
 
   // ---------- caricamento e impaginazione ----------
@@ -63,7 +89,7 @@ export class Reader {
       this.bookStyle.textContent = ch.css;
       d.body.className = ch.bodyClass;
       d.body.replaceChildren(...[...ch.body.childNodes].map(n => d.importNode(n, true)));
-      this.spine = s;
+      this.spine = s; this.ver++;
       this.applyCss();
       this.paintHighlights();
       await Promise.all([...d.images].map(i => i.decode?.().catch(() => {})));
@@ -106,6 +132,7 @@ export class Reader {
 
   applyCss() {
     const s = this.settings;
+    this.ver++;
     const g = this.geom = this.geometry();
     this.stride = g.W + g.gap;
     const fg = THEME_FG[s.theme] || '#1a1a1a';
@@ -126,6 +153,7 @@ a{color:inherit;text-decoration-color:rgba(127,127,127,.5)}
 mark.hl{color:inherit!important;padding:0;border-radius:2px}
 ${Object.entries(HL).map(([k, v]) => `mark.hl-${k}{background:${v}}`).join('')}
 mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;text-underline-offset:3px}
+::highlight(voce){background-color:rgba(70,140,255,.24)}
 ::selection{background:rgba(70,140,255,.35)}`;
   }
 
@@ -165,7 +193,7 @@ mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;
     b.style.transform = `translateX(${-x}px)`;
   }
   // keepAnchor: cambio di impaginazione (carattere, schermo): si resta sul punto esatto di prima
-  goPage(p, anim = this.settings.anim, keepAnchor = false) {
+  goPage(p, anim = this.turnStyle === 'scorri', keepAnchor = false) {
     p = Math.max(0, Math.min(this.pages - 1, p));
     this.page = p;
     this.setX(p * this.stride, anim);
@@ -180,16 +208,64 @@ mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;
     const c = this.anchor;
     const end = this.page < this.pages - 1 ? this.firstOffset(this.page + 1) : Infinity;
     this.onPage?.({ s: this.spine, c, first, end, page: this.page, pages: this.pages });
+    // prepara in anticipo la copia per la prossima piega
+    if (this.ghost && this.turnStyle === 'piega') { clearTimeout(this.gt); this.gt = setTimeout(() => { if (!this.turning) this.syncGhost(); }, 350); }
   }
+  canNext() { return this.page < this.pages - 1 || this.spine < this.book.spine.length - 1; }
+  canPrev() { return this.page > 0 || this.spine > 0; }
   async next() {
+    if (this.turnStyle === 'piega' && this.curl) return this.curlTurn('next');
     if (this.page < this.pages - 1) return this.goPage(this.page + 1);
     if (this.spine < this.book.spine.length - 1) return this.display(this.spine + 1, { page: 0 });
     this.goPage(this.page); this.onEdge?.('end');
   }
   async prev() {
+    if (this.turnStyle === 'piega' && this.curl) return this.curlTurn('prev');
     if (this.page > 0) return this.goPage(this.page - 1);
     if (this.spine > 0) return this.display(this.spine - 1, { page: 'end' });
     this.goPage(0); this.onEdge?.('start');
+  }
+
+  // ---------- pagina che si piega ----------
+  // avanti: la copia della pagina attuale sta sopra e si piega via, sotto c'è già la pagina dopo.
+  // indietro: la pagina prima arriva ripiegata da sinistra e si distende sopra la copia di quella attuale.
+  async curlBegin(dir, C) {
+    this.turning = true;
+    this.turnFrom = { s: this.spine, page: this.page };
+    this.showGhost(this.x);
+    const sheet = this.ghost.sheet;
+    if (dir === 'next') {
+      this.curl.begin({ moving: sheet, below: this.stage, C });
+      if (this.page < this.pages - 1) this.goPage(this.page + 1, false);
+      else await this.display(this.spine + 1, { page: 0 }, false);
+    } else {
+      this.curl.begin({ moving: this.stage, below: sheet, C, startFolded: true });
+      if (this.page > 0) this.goPage(this.page - 1, false);
+      else await this.display(this.spine - 1, { page: 'end' }, false);
+    }
+  }
+  async curlEnd(dir, commit) {
+    if (!commit) {
+      // pagina rimessa giù: si torna dove si era, sotto la copia
+      const f = this.turnFrom;
+      if (f.s !== this.spine) await this.display(f.s, { page: f.page }, false); else this.goPage(f.page, false);
+    }
+    this.curl.end();
+    this.ghost.sheet.hidden = true;
+    this.turning = false;
+    const q = this.queued; this.queued = null;
+    if (q) this[q]();
+  }
+  async curlTurn(dir) {
+    if (this.turning) { this.queued = dir; this.curl.finishNow(); return; }
+    if (dir === 'next' ? !this.canNext() : !this.canPrev()) { this.onEdge?.(dir === 'next' ? 'end' : 'start'); return; }
+    const W = this.stage.clientWidth, H = this.stage.clientHeight;
+    const C = { x: W, y: H };
+    await this.curlBegin(dir, C);
+    const lift = H * 0.16;
+    if (dir === 'next') await this.curl.run(this.curl.endPoint(), 520, undefined, lift);
+    else await this.curl.run(C, 520, undefined, lift);
+    await this.curlEnd(dir, true);
   }
   goTo(s, target) { return this.display(s, target); }
 
@@ -256,6 +332,7 @@ mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;
   setHighlights(list) { this.highlights = list; if (this.spine >= 0) { const c = this.anchor ?? this.firstOffset(this.page); this.paintHighlights(); this.measure(); this.goPage(this.pageForOffset(c), false, true); } }
   paintHighlights() {
     const d = this.doc;
+    this.ver++;
     for (const m of [...d.querySelectorAll('mark.hl')]) m.replaceWith(...m.childNodes);
     d.body.normalize();
     this.collectNodes();
@@ -301,17 +378,46 @@ mark.hl.has-note{text-decoration:underline dotted;text-decoration-thickness:2px;
       }
       e.preventDefault();
       t.dx = dx;
+      const style = this.turnStyle;
+      if (style === 'piega' && this.curl) {
+        // la pagina segue il dito
+        if (!t.curl) {
+          if (this.turning) { this.curl.finishNow(); return; }
+          const dir = dx < 0 ? 'next' : 'prev';
+          if (dir === 'next' ? !this.canNext() : !this.canPrev()) return;
+          const fr = this.frame.getBoundingClientRect();
+          const W = this.stage.clientWidth, H = this.stage.clientHeight;
+          const y0 = t.y + fr.top;
+          const cy = y0 > H * 0.72 ? H : y0 < H * 0.28 ? 0 : y0;
+          t.curl = { dir, cy, top: fr.top, W, H, ready: this.curlBegin(dir, { x: W, y: cy }) };
+        }
+        const c = t.curl;
+        const py = c.cy + (p.clientY - t.y);
+        const px = c.dir === 'next' ? c.W + dx * 1.25 : -c.W + dx * 2;
+        const P = this.curl.clamp(px, py);
+        this.curl.draw(P.x, P.y);
+        return;
+      }
+      if (style !== 'scorri') return;
       const atStart = this.page === 0 && dx > 0, atEnd = this.page === this.pages - 1 && dx < 0;
       this.setX(this.page * this.stride - ((atStart || atEnd) ? dx / 3 : dx), false);
     }, { passive: false });
-    const end = () => {
+    const end = async () => {
       if (!t || !t.drag) { t = null; return; }
       const v = t.dx / Math.max(1, Date.now() - t.time);
       this.suppressClick = Date.now();
-      if (t.dx < -40 || v < -0.35) this.next();
-      else if (t.dx > 40 || v > 0.35) this.prev();
+      const c = t.curl; const dx = t.dx; t = null;
+      if (c) {
+        await c.ready;
+        const commit = c.dir === 'next' ? (dx < -40 || v < -0.35) && !(v > 0.2) : (dx > 40 || v > 0.35) && !(v < -0.2);
+        const to = commit === (c.dir === 'next') ? this.curl.endPoint() : this.curl.C;
+        await this.curl.run(to, 300, t => 1 - Math.pow(1 - t, 3));
+        return this.curlEnd(c.dir, commit);
+      }
+      if (this.turnStyle === 'piega' && this.curl) { if (dx < -40 || v < -0.35) this.next(); else if (dx > 40 || v > 0.35) this.prev(); return; }
+      if (dx < -40 || v < -0.35) this.next();
+      else if (dx > 40 || v > 0.35) this.prev();
       else this.goPage(this.page, true);
-      t = null;
     };
     d.addEventListener('touchend', end);
     d.addEventListener('touchcancel', end);

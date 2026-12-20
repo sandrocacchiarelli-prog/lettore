@@ -1,6 +1,8 @@
 import { db, alive } from './db.js';
 import { openEpub, bookId } from './epub.js';
 import { Reader } from './reader.js';
+import { Curl } from './curl.js';
+import { Narratore, voceDisponibile, quandoVoci, vociItaliane } from './voce.js';
 import { sync, AuthNeeded } from './sync.js';
 
 const $ = s => document.querySelector(s);
@@ -9,8 +11,10 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------- impostazioni ----------
-const DEFAULTS = { fontSize: 20, font: 'serif', lineHeight: 1.55, margin: 'm', justify: true, theme: 'seppia', columns: 'auto', anim: true, wake: true };
+const DEFAULTS = { fontSize: 20, font: 'serif', lineHeight: 1.55, margin: 'm', justify: true, theme: 'seppia', columns: 'auto', turn: 'piega', wake: true, ttsRate: 1, ttsVoice: '' };
 const settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('lettore.settings') || '{}'));
+if (settings.anim === false) settings.turn = 'no';
+delete settings.anim;
 const saveSettings = () => localStorage.setItem('lettore.settings', JSON.stringify(settings));
 function applyTheme() {
   document.documentElement.dataset.theme = settings.theme;
@@ -117,8 +121,11 @@ if ('launchQueue' in window) launchQueue.setConsumer(async p => { if (p.files?.l
 // ---------- lettura ----------
 const R = { meta: null, book: null, posInfo: null, sel: null, editing: null, wake: null };
 const reader = new Reader({
-  wrap: $('#frameWrap'), frame: $('#frame'), settings,
-  onPage: info => onPage(info),
+  wrap: $('#frameWrap'), frame: $('#frame'), stage: $('#stage'), settings,
+  runHead: $('#runHead'), runFoot: $('#runFoot'), ribbon: $('#ribbon'),
+  ghost: { sheet: $('#ghost'), wrap: $('#ghost .gwrap'), frame: $('#ghostFrame'), head: $('#ghost .ghead'), foot: $('#ghost .gfoot'), ribbon: $('#ghost .gribbon') },
+  curl: new Curl($('#reader'), { shadow: $('#curlShadow'), frontShade: $('#curlFrontShade'), flapBox: $('#curlFlapBox'), flap: $('#curlFlap') }),
+  onPage: info => { onPage(info); narr.riparti(info); },
   onTap: z => { hideSel(); if (z === 'menu') toggleUi(); else { setUi(false); z === 'next' ? reader.next() : reader.prev(); } },
   onSelect: s => showSel(s),
   onMarkTap: (id, rect) => showSelForMark(id, rect),
@@ -126,6 +133,39 @@ const reader = new Reader({
   onEdge: w => toast(w === 'end' ? 'Fine del libro.' : 'Inizio del libro.'),
   onKey: e => onKey(e)
 });
+
+// ---------- lettura ad alta voce ----------
+const RATES = [0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75];
+const fmtRate = r => String(r).replace('.', ',') + '×';
+const PLAY = 'M8 5v14l11-7z', PAUSE = 'M7 5h4v14H7zm6 0h4v14h-4z';
+const narr = new Narratore(reader, settings, st => {
+  $('#ttsBar').hidden = st === 'fermo' || st === 'fine' || st === 'errore';
+  $('#ttsBtn').classList.toggle('on', st === 'legge' || st === 'pausa');
+  $('#ttsPlayPath').setAttribute('d', st === 'legge' ? PAUSE : PLAY);
+  $('#ttsPlay').setAttribute('aria-label', st === 'legge' ? 'Pausa' : 'Continua');
+  $('#ttsRate').textContent = fmtRate(settings.ttsRate || 1);
+  if (st === 'fine') toast('Fine del libro.');
+  if (st === 'errore') toast('La voce si è interrotta. Prova a scegliere un\'altra voce in Aa.');
+});
+$('#ttsBtn').onclick = async () => {
+  if (narr.state !== 'fermo') { narr.stop(); return; }
+  if (!voceDisponibile()) { toast('Questo browser non sa leggere ad alta voce.'); return; }
+  const voci = await quandoVoci();
+  if (!voci.length) { toast('Non trovo voci installate. Sul telefono: Impostazioni > Gestione generale > Sintesi vocale.'); return; }
+  setUi(false);
+  narr.start(R.posInfo?.first ?? 0);
+};
+if (voceDisponibile()) quandoVoci(); // le voci arrivano in ritardo: si chiedono subito
+$('#ttsPlay').onclick =() => narr.state === 'legge' ? narr.pausa() : narr.riprendi();
+$('#ttsBack').onclick = () => narr.salta(-1);
+$('#ttsFwd').onclick = () => narr.salta(1);
+$('#ttsClose').onclick = () => narr.stop();
+$('#ttsRate').onclick = () => {
+  const i = RATES.indexOf(settings.ttsRate);
+  const r = RATES[(i + 1) % RATES.length];
+  narr.velocita(r); saveSettings();
+  $('#ttsRate').textContent = fmtRate(r);
+};
 
 async function openBook(id) {
   // se il permesso Google è scaduto, lo si rinnova ora (serve il tocco dell'utente)
@@ -158,7 +198,7 @@ async function openBook(id) {
 
 async function closeBook(fromPop = false) {
   if (!R.book) return;
-  hideSel(); closeSheet(); keepAwake(false);
+  hideSel(); closeSheet(); keepAwake(false); narr.stop();
   await saveMeta();
   reader.close(); R.book.close(); R.book = null; R.meta = null;
   $('#reader').hidden = true; $('#library').hidden = false;
@@ -425,9 +465,10 @@ function showLook() {
       <div class="set-group"><div class="lbl">Sfondo</div><div class="theme-sw" data-k="theme">
         ${[['bianco', '#fdfdfb', '#1a1a1a'], ['seppia', '#f4ecd8', '#4a3b2c'], ['notte', '#1f2023', '#cfcbc4'], ['nero', '#000', '#b9b5ae']].map(([v, bg, fg]) => `<button data-v="${v}" title="${v}" style="background:${bg};color:${fg}" class="${settings.theme === v ? 'on' : ''}">Aa</button>`).join('')}</div></div>
       <div class="set-group"><div class="lbl">Pagine affiancate (Fold aperto e PC)</div>${seg('columns', [['auto', 'Automatico'], [1, 'Una pagina'], [2, 'Due pagine']])}</div>
+      <div class="set-group"><div class="lbl">Come si girano le pagine</div>${seg('turn', [['piega', 'Pagina che si piega'], ['scorri', 'Scorrimento'], ['no', 'Senza effetto']])}</div>
+      ${voceDisponibile() ? `<div class="set-group"><div class="lbl">Voce per la lettura ad alta voce</div><select id="voiceSel">${vociItaliane().map(v => `<option value="${esc(v.voiceURI)}" ${v.voiceURI === (narr.voce()?.voiceURI) ? 'selected' : ''}>${esc(v.name.replace(/^(Microsoft|Google)\s+/, '').replace(/\s*-\s*Italian \(Italy\)/i, ''))}${v.localService ? '' : ' (online)'}</option>`).join('') || '<option>Nessuna voce italiana installata</option>'}</select></div>` : ''}
       <div class="set-group">
         <label class="switch">Testo giustificato <input type="checkbox" data-b="justify" ${settings.justify ? 'checked' : ''}></label>
-        <label class="switch">Animazione quando sfogli <input type="checkbox" data-b="anim" ${settings.anim ? 'checked' : ''}></label>
         <label class="switch">Schermo sempre acceso mentre leggi <input type="checkbox" data-b="wake" ${settings.wake ? 'checked' : ''}></label>
       </div>`;
     body.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { settings.fontSize = Math.max(12, Math.min(40, settings.fontSize + Number(b.dataset.fs))); changed(); });
@@ -437,6 +478,8 @@ function showLook() {
       settings[k] = v; changed();
     });
     body.querySelectorAll('[data-b]').forEach(c => c.onchange = () => { settings[c.dataset.b] = c.checked; changed(); });
+    const vs = body.querySelector('#voiceSel');
+    if (vs) vs.onchange = () => { settings.ttsVoice = vs.value; saveSettings(); if (narr.state === 'legge') narr.parla(); };
   });
   function changed() { saveSettings(); applyTheme(); reader.relayout(); keepAwake(!!R.book); const top = $('#sheetBody').scrollTop; showLook(); $('#sheetBody').scrollTop = top; }
 }
