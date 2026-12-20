@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="it" data-theme="seppia">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#2b3a42">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="color-scheme" content="light dark">
+<title>Lettore</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<script src="config.js"></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+
+<!-- BIBLIOTECA -->
+<section id="library" class="view">
+  <header class="lib-head">
+    <h1>La mia biblioteca</h1>
+    <div class="lib-actions">
+      <button id="syncBtn" class="chip" title="Sincronizzazione con Google Drive">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 0 1 7.7 5.8l1.8-1.1.9 1.6-4 2.4-2.4-4 1.6-.9 1 1.6A6 6 0 0 0 6.3 9.6L4.5 8.8A8 8 0 0 1 12 4Zm-7.4 8.2 2.4 4-1.6.9-1-1.6a6 6 0 0 0 11.3.9l1.8.8A8 8 0 0 1 4.3 15.2l-1.8 1.1-.9-1.6 4-2.4Z"/></svg>
+        <span id="syncLabel">Sincronizza</span>
+      </button>
+      <label class="chip primary" title="Aggiungi libri EPUB">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+        <span>Aggiungi</span>
+        <input id="fileInput" type="file" accept=".epub,application/epub+zip" multiple hidden>
+      </label>
+    </div>
+  </header>
+  <div id="grid" class="grid"></div>
+  <div id="empty" class="empty" hidden>
+    <p class="big">La biblioteca è vuota.</p>
+    <p>Tocca <b>Aggiungi</b> e scegli uno o più file EPUB dal telefono o dal PC.</p>
+    <p>Sul PC puoi anche trascinare i file in questa finestra.</p>
+  </div>
+  <div id="dropzone" class="dropzone" hidden>Rilascia qui i file EPUB</div>
+</section>
+
+<!-- LETTORE -->
+<section id="reader" class="view" hidden>
+  <div id="stage">
+    <div id="frameWrap"><iframe id="frame" title="Pagina del libro"></iframe></div>
+    <div id="ribbon" hidden></div>
+    <div id="runHead" class="run"></div>
+    <div id="runFoot" class="run"><span id="footLeft"></span><span id="footRight"></span></div>
+  </div>
+
+  <div id="topbar" class="bar top">
+    <button class="icon" id="backBtn" aria-label="Biblioteca"><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+    <div class="bar-title" id="bookTitle"></div>
+    <button class="icon" id="searchBtn" aria-label="Cerca"><svg viewBox="0 0 24 24"><path d="M10 4a6 6 0 0 1 4.8 9.6l5 5-1.4 1.4-5-5A6 6 0 1 1 10 4Zm0 2a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/></svg></button>
+    <button class="icon" id="tocBtn" aria-label="Indice"><svg viewBox="0 0 24 24"><path d="M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zm-4 5h2v2H4zm4 0h12v2H8z"/></svg></button>
+    <button class="icon" id="notesBtn" aria-label="Note e segnalibri"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zm2 2v14h10V8h-3V5zm2 6h6v2H9zm0 4h6v2H9z"/></svg></button>
+    <button class="icon" id="markBtn" aria-label="Segnalibro"><svg viewBox="0 0 24 24"><path id="markPath" d="M6 3h12v18l-6-4-6 4zm2 2v12.3l4-2.7 4 2.7V5z"/></svg></button>
+    <button class="icon" id="fontBtn" aria-label="Carattere e aspetto"><span class="aa">Aa</span></button>
+  </div>
+
+  <div id="bottombar" class="bar bottom">
+    <div class="chapter-name" id="chapName"></div>
+    <input type="range" id="progress" min="0" max="1000" value="0" aria-label="Posizione nel libro">
+    <div class="progress-info"><span id="progPage"></span><span id="progPct"></span></div>
+  </div>
+
+  <div id="selpop" class="selpop" hidden>
+    <button class="dot g" data-color="g" aria-label="Giallo"></button>
+    <button class="dot v" data-color="v" aria-label="Verde"></button>
+    <button class="dot a" data-color="a" aria-label="Azzurro"></button>
+    <button class="dot r" data-color="r" aria-label="Rosa"></button>
+    <span class="sep"></span>
+    <button class="txt" data-act="note">Nota</button>
+    <button class="txt" data-act="copy">Copia</button>
+    <button class="txt danger" data-act="delete" hidden>Elimina</button>
+  </div>
+</section>
+
+<!-- PANNELLI -->
+<div id="backdrop" class="backdrop" hidden></div>
+<div id="sheet" class="sheet" hidden role="dialog" aria-modal="true">
+  <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="icon" id="sheetClose" aria-label="Chiudi"><svg viewBox="0 0 24 24"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button></div>
+  <div class="sheet-body" id="sheetBody"></div>
+</div>
+
+<div id="noteDlg" class="modal" hidden role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h2>Nota</h2>
+    <blockquote id="noteQuote"></blockquote>
+    <textarea id="noteText" rows="6" placeholder="Scrivi la tua nota…"></textarea>
+    <div class="modal-actions">
+      <button class="btn" id="noteCancel">Annulla</button>
+      <button class="btn primary" id="noteSave">Salva</button>
+    </div>
+  </div>
+</div>
+
+<div id="confirmDlg" class="modal" hidden role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <p id="confirmText"></p>
+    <div class="modal-actions">
+      <button class="btn" id="confirmNo">Annulla</button>
+      <button class="btn danger" id="confirmYes">Conferma</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden><span id="toastText"></span><button id="toastAct" hidden></button></div>
+</body>
+</html>
