@@ -50,15 +50,33 @@ svg { width: 24px; height: 24px; fill: currentColor; }
 
 /* ---------- Lettore ---------- */
 #reader { position: fixed; inset: 0; background: var(--bg); overflow: hidden; }
-#stage { position: absolute; inset: 0; }
-#frameWrap { position: absolute; overflow: hidden; }
+#stage { position: absolute; inset: 0; background: var(--bg); }
+#frameWrap, .gwrap { position: absolute; overflow: hidden; }
+.page-layer { position: absolute; inset: 0; background: var(--bg); pointer-events: none; }
+.page-layer[hidden], .curl-el[hidden] { display: none; }
+#ghostFrame { border: 0; width: 100%; height: 100%; display: block; background: transparent; }
+.ghead { top: calc(8px + var(--safe-top)); justify-content: center; }
+.gfoot { bottom: calc(8px + var(--safe-bottom)); }
+.curl-el { position: absolute; inset: 0; pointer-events: none; }
+#curlFlapBox { filter: drop-shadow(0 0 10px rgba(0,0,0,.28)); }
+#curlFlap { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; background-color: var(--bg); }
+[data-theme="notte"] #curlFlap, [data-theme="nero"] #curlFlap { background-color: color-mix(in srgb, var(--bg) 88%, #fff); }
+.ttsbar { position: absolute; left: 50%; bottom: calc(34px + var(--safe-bottom)); transform: translateX(-50%); z-index: 12; display: flex; align-items: center; gap: 2px; padding: 4px 6px; background: var(--chrome); color: var(--chrome-fg); border-radius: 28px; box-shadow: var(--shadow); transition: bottom .2s; }
+.ttsbar[hidden] { display: none; }
+#reader.ui .ttsbar { bottom: calc(118px + var(--safe-bottom)); }
+.ttsbar .play { width: 52px; height: 52px; background: var(--accent); color: var(--accent-fg); }
+.ttsbar .play:hover { background: var(--accent); }
+.ttsbar .txt { min-width: 52px; height: 40px; padding: 0 8px; border-radius: 20px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.ttsbar .txt:hover { background: var(--line); }
+#ttsBtn.on { color: var(--accent); }
+.set-group select { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; font-size: 15px; }
 #frame { border: 0; width: 100%; height: 100%; display: block; background: transparent; transition: opacity .14s; }
 #frame.fade { opacity: 0; }
 .run { position: absolute; left: 0; right: 0; font-size: 12px; color: var(--muted); padding: 0 var(--side, 24px); display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; pointer-events: none; font-family: var(--sans); }
 .run span { overflow: hidden; text-overflow: ellipsis; }
 #runHead { top: calc(8px + var(--safe-top)); justify-content: center; }
 #runFoot { bottom: calc(8px + var(--safe-bottom)); }
-#ribbon { position: absolute; top: 0; right: 22px; width: 18px; height: 34px; background: #c0392b; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 75%, 0 100%); }
+#ribbon, .gribbon { position: absolute; top: 0; right: 22px; width: 18px; height: 34px; background: #c0392b; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 75%, 0 100%); }
 
 .bar { position: absolute; left: 0; right: 0; background: var(--chrome); color: var(--chrome-fg); box-shadow: var(--shadow); z-index: 10; transition: transform .2s ease, opacity .2s; }
 .bar.top { top: 0; display: flex; align-items: center; gap: 2px; padding: calc(6px + var(--safe-top)) 6px 6px; transform: translateY(-110%); }
