@@ -1,5 +1,5 @@
 // Fa funzionare l'app anche senza rete. Gli aggiornamenti arrivano all'apertura successiva.
-const CACHE = 'lettore-v1';
+const CACHE = 'lettore-v2';
 const FILES = ['./', 'index.html', 'config.js', 'css/app.css', 'js/app.js', 'js/db.js', 'js/epub.js', 'js/reader.js', 'js/sync.js', 'js/zip.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'];
 
