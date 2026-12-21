@@ -138,8 +138,11 @@ function readableTitle(t) {
 
 // Converte un .docx in EPUB con lo stesso risultato del convertitore del PC.
 // Il .docx originale viaggia dentro l'EPUB, così le note possono tornarci.
-export async function docxToEpub(buffer, fileName, author = 'Sandro Cacchiarelli') {
-  const { paras } = await readDocx(buffer);
+export const creatorOf = core => (core?.getElementsByTagNameNS('http://purl.org/dc/elements/1.1/', 'creator')[0]?.textContent || '').trim();
+
+export async function docxToEpub(buffer, fileName, author = '') {
+  const { paras, core } = await readDocx(buffer);
+  author = author || creatorOf(core); // l'autore scritto nelle proprietà del documento Word
   let firstHead = paras.findIndex(p => p.level > 0);
   if (firstHead < 0) firstHead = paras.length;
   const front = paras.slice(0, firstHead).filter(p => p.clean);
@@ -189,10 +192,10 @@ export async function docxToEpub(buffer, fileName, author = 'Sandro Cacchiarelli
     hasContent = true;
   }
 
-  const fb = ['<section class="frontespizio" epub:type="titlepage">', `<p class="autore">${esc(author)}</p>`, `<p class="titolo">${esc(docTitle)}</p>`];
+  const fb = ['<section class="frontespizio" epub:type="titlepage">', author ? `<p class="autore">${esc(author)}</p>` : '', `<p class="titolo">${esc(docTitle)}</p>`].filter(Boolean);
   for (const f of front) {
     if (f.clean === docTitle) continue;
-    if (/Cacchiarelli$/.test(f.clean) && f.clean.length < 40) continue;
+    if (author && f.clean.toLowerCase() === author.toLowerCase()) continue;  // autore già sopra
     if (/@|battute|\+39/.test(f.clean)) continue;
     fb.push(`<p class="${f.clean === 'romanzo' ? 'sottotitolo' : 'nota'}">${esc(f.clean)}</p>`);
   }
@@ -224,9 +227,9 @@ ${toc.map((v, o) => `<navPoint id="np${o + 1}" playOrder="${o + 1}"><navLabel><t
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="uid">${uid}</dc:identifier>
 <dc:title>${esc(title)}</dc:title>
-<dc:creator id="autore">${esc(author)}</dc:creator>
+${author ? `<dc:creator id="autore">${esc(author)}</dc:creator>` : ''}
 <dc:language>it</dc:language>
-<dc:rights>© ${esc(author)}</dc:rights>
+${author ? `<dc:rights>© ${esc(author)}</dc:rights>` : ''}
 <meta property="dcterms:modified">${now}</meta>
 </metadata>
 <manifest>
@@ -310,8 +313,9 @@ function pointAt(p, off, end) {
 
 // Aggiunge i commenti al documento. Ogni voce: { p1, o1, p2, o2, text, date }.
 // p = indice del paragrafo in readDocx().paras, o = carattere nel testo del paragrafo.
-export async function docxWithComments(buffer, items, author = 'Sandro Cacchiarelli') {
+export async function docxWithComments(buffer, items, author = '') {
   const d = await readDocx(buffer);
+  author = author || creatorOf(d.core) || 'Lettore';
   const { zip: z, doc } = d;
   let cdoc, cPath = 'word/comments.xml';
   const relsPath = 'word/_rels/document.xml.rels';

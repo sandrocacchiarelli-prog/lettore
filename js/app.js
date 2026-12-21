@@ -14,7 +14,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------- impostazioni ----------
-const DEFAULTS = { fontSize: 20, font: 'serif', lineHeight: 1.55, margin: 'm', justify: true, theme: 'seppia', columns: 'auto', turn: 'piega', wake: true, ttsRate: 1, ttsVoice: '', showChanges: true };
+const DEFAULTS = { fontSize: 20, font: 'serif', lineHeight: 1.55, margin: 'm', justify: true, theme: 'seppia', columns: 'auto', turn: 'piega', wake: true, ttsRate: 1, ttsVoice: '', showChanges: true, nome: '' };
 const settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('lettore.settings') || '{}'));
 if (settings.anim === false) settings.turn = 'no';
 delete settings.anim;
@@ -549,7 +549,7 @@ async function exportDocx(pick) {
       items.push({ p1: loc.u1, o1: loc.o1, p2: loc.u2, o2: loc.o2, text: n.note || `Evidenziato in ${COLORI[n.color || 'g']}.`, date: n.up || n.at });
     }
     if (!items.length) { toast('Non ho ritrovato nessun passo nel manoscritto: è proprio il file di questo libro?', null, null, 6000); return; }
-    const { bytes, placed } = await docxWithComments(docx, items);
+    const { bytes, placed } = await docxWithComments(docx, items, settings.nome);
     saveFile(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${name} - note di lettura.docx`);
     toast(`Manoscritto pronto con ${placed} ${placed === 1 ? 'commento' : 'commenti'}.${missing ? ` ${missing} non ritrovati: il testo è cambiato.` : ''} È nella cartella dei download.`, null, null, 7000);
   } catch (e) { console.error(e); toast('Non sono riuscito a preparare il manoscritto: ' + e.message, null, null, 7000); }
@@ -604,6 +604,7 @@ function showLook() {
       <div class="set-group"><div class="lbl">Pagine affiancate (Fold aperto e PC)</div>${seg('columns', [['auto', 'Automatico'], [1, 'Una pagina'], [2, 'Due pagine']])}</div>
       <div class="set-group"><div class="lbl">Come si girano le pagine</div>${seg('turn', [['piega', 'Pagina che si piega'], ['scorri', 'Scorrimento'], ['no', 'Senza effetto']])}</div>
       ${voceDisponibile() ? `<div class="set-group"><div class="lbl">Voce per la lettura ad alta voce</div><select id="voiceSel">${vociItaliane().map(v => `<option value="${esc(v.voiceURI)}" ${v.voiceURI === (narr.voce()?.voiceURI) ? 'selected' : ''}>${esc(v.name.replace(/^(Microsoft|Google)\s+/, '').replace(/\s*-\s*Italian \(Italy\)/i, ''))}${v.localService ? '' : ' (online)'}</option>`).join('') || '<option>Nessuna voce italiana installata</option>'}</select></div>` : ''}
+      <div class="set-group"><div class="lbl">Il tuo nome, per firmare i commenti nel Word</div><input id="nomeIn" class="text-in" value="${esc(settings.nome)}" placeholder="Se lo lasci vuoto, uso l'autore del documento" autocomplete="name"></div>
       <div class="set-group">
         <label class="switch">Testo giustificato <input type="checkbox" data-b="justify" ${settings.justify ? 'checked' : ''}></label>
         <label class="switch">Schermo sempre acceso mentre leggi <input type="checkbox" data-b="wake" ${settings.wake ? 'checked' : ''}></label>
@@ -616,6 +617,7 @@ function showLook() {
       settings[k] = v; changed();
     });
     body.querySelectorAll('[data-b]').forEach(c => c.onchange = () => { settings[c.dataset.b] = c.checked; changed(); });
+    body.querySelector('#nomeIn').onchange = e => { settings.nome = e.target.value.trim(); saveSettings(); };
     const vs = body.querySelector('#voiceSel');
     if (vs) vs.onchange = () => { settings.ttsVoice = vs.value; saveSettings(); if (narr.state === 'legge') narr.parla(); };
   });
@@ -682,7 +684,9 @@ function showSyncPanel() {
       <p class="muted">Il punto di lettura, le note, i segnalibri e i libri passano da soli fra il telefono e il PC, attraverso il tuo Google Drive. Sono salvati in una cartella nascosta riservata a questa app: l'app non vede gli altri file del Drive.</p>
       <p><b>Stato:</b> ${on ? (sync.hasToken() ? 'collegato' : 'collegato, da riattivare con un tocco') : 'non collegato'}${sync.lastSync() ? ` · ultima sincronizzazione ${ago(sync.lastSync())}` : ''}</p>
       <label class="field">Nome di questo dispositivo<input id="devName" value="${esc(sync.device())}" placeholder="Es. Fold, PC"></label>
+      ${window.LETTORE_CONFIG?.googleClientId ? '<details class="adv"><summary>Impostazioni avanzate (non servono)</summary>' : ''}
       <label class="field">ID client Google (si crea una volta, vedi istruzioni)<input id="cid" value="${esc(sync.clientId())}" placeholder="xxxxxxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false"></label>
+      ${window.LETTORE_CONFIG?.googleClientId ? '</details>' : ''}
       <div class="row-actions">
         <button class="btn primary" id="connect">${on ? 'Sincronizza ora' : 'Collega Google Drive'}</button>
         ${on ? '<button class="btn" id="disc">Scollega</button>' : ''}
